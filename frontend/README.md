@@ -88,3 +88,20 @@ npm run e2e     # 3 e2e, нужен запущенный docker compose up -d
 ```
 
 Vitest: 29 тестов. Playwright: 3 сценария (гость→корзина→вход buyer→checkout; manager подтверждает заказ через модальное окно с проверкой фокуса/Escape; buyer получает «Нет доступа» в `/manager/orders`). E2E меняют данные dev-базы.
+
+## Лабораторная №10: production-сборка, nginx и релиз 1.2.0
+
+- Ленивые страницы: `LoginPage`, `RegisterPage`, `CheckoutPage`, `OrdersPage`, `OrderPage`, `ManagerOrdersPage`; `ReviewForm` также ленивый (`React.lazy` + Suspense, показывается только после `meQuery`). Каталог, карточка и корзина остаются в основном чанке.
+- `vite.config.ts`: `rollup-plugin-visualizer` только при `ANALYZE=1` (`dist/stats.html`, `dist/stats.json`). Замеры до/после и три крупнейших модуля — в `BUILD_ANALYSIS.md`.
+- `Dockerfile`: build на `node:24-slim` (`npm ci`, `ARG APP_VERSION`, `npm run build`) → `nginx:1.29-alpine` с `/usr/share/nginx/html`; отдельный `Dockerfile.dockerignore`.
+- `../nginx/default.conf` (внутри `shop-nginx`): SPA `try_files $uri /index.html`, `/assets/` годовой immutable и 404 для отсутствующих, `index.html` no-cache, CSP без `unsafe-eval`, заголовки только для SPA, прокси `/api|admin|healthz/` в Django, `/static/`, `/media/`.
+- `src/lib/zod.ts`: `z.config({ jitless: true })`; его импортируют формы и `ReviewForm`. В Chromium консоль на /login, /register без ошибок CSP.
+- Healthcheck nginx (`curl -fsSk https://localhost/healthz/`) и зависимый one-shot `smoke`-сервис в `../docker-compose.prod.yml`.
+- Предзагрузка: `onMouseEnter`/`onFocus` на «Войти» → `import('../auth/LoginPage')`, на «Оформить заказ» → `import('../orders/CheckoutPage')`.
+- `PROD_CONFIG_REVIEW.md` — 13 проблем плохой конфигурации из части 10.
+
+```powershell
+$env:ANALYZE='1'; npm run build; Remove-Item Env:ANALYZE   # отчёт визуализатора
+npm run build                                                # обычная сборка, без отчётов
+$env:E2E_BASE_URL='https://localhost'; npm run e2e            # 3 e2e на HTTPS-стенде
+```
