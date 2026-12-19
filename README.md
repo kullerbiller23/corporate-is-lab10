@@ -1,8 +1,8 @@
-# Corporate IS — Lab 9
+# Corporate IS — Lab 10
 
-Лабораторная работа №9: **Вход по JWT, корзина, заказы и раздел менеджера в React**.
+Лабораторная работа №10: **Фронтенд на прод-стенде — образ nginx со сборкой React, кэширование, CSP, релиз 1.2.0**.
 
-Интернет-магазин на Django: каталог и поиск PostgreSQL, корзина, заказы с промокодами и письмами, личный кабинет, панель менеджера, REST API с JWT, production-подобный стенд, SPA на React 19 + TypeScript 7. В лабораторной №9 SPA получил вход и регистрацию по JWT, автообновление токена одним запросом, гостевую корзину с переносом на сервер, protected-маршруты в загрузчиках, формы на React Hook Form + Zod, кабинет заказов, ленивый раздел менеджера, оптимистичное изменение количества, Playwright E2E, форму отзыва, пагинацию заказов и модальное подтверждение действий менеджера.
+Интернет-магазин на Django: каталог и поиск PostgreSQL, корзина, заказы с промокодами и письмами, личный кабинет, панель менеджера, REST API с JWT, production-подобный стенд, SPA на React 19 + TypeScript 7. В лабораторной №10 React-сборка упакована в отдельный образ `shop-nginx`, nginx раздаёт SPA с `try_files`, хешированные ассеты кэшируются на год, `index.html` — без кэша, добавлены CSP и заголовки безопасности, код разбит на ленивые чанки, Zod переведён в `jitless`, выпущен релиз 1.2.0 и проверен откат вместе с инфраструктурой.
 
 ## Стек
 
@@ -15,6 +15,7 @@
 - `drf-spectacular==0.30.0`, генератор типов `openapi-typescript@7.13.0` (через npx)
 - Фронтенд: React 19.3.1, TypeScript 7.0.2, Vite 8.4.4, TanStack Query 5.108.9, React Router 8.5.5, `openapi-fetch` 0.17.0; Vitest 5.1.2, Testing Library 16.3.3, MSW 3.0.12, `oxlint` 1.97.0; в Docker — `node:24-slim`
 - `react-hook-form` 7.94.0, `zod` 4.6.7, `@hookform/resolvers` 7.0.22, `@playwright/test` 1.66.1
+- `rollup-plugin-visualizer` 7.3.0 (dev; подключается только при `ANALYZE=1`)
 
 ## Что реализовано
 
@@ -416,3 +417,45 @@ npm --prefix frontend run e2e
 - E2E Playwright Chromium: **3 passed** — (1) гость → корзина → login buyer → checkout с самовывозом → «Заказ оформлен. Спасибо!»; (2) manager → `/manager/orders?status=new` → модалка (фокус/escape/фокус возвращён) → подтверждение → фильтр confirmed; (3) buyer → `/manager/orders` → «Нет доступа».
 - Dev-данные для E2E: `buyer/buyer12345`, `manager/manager12345`; после E2E в dev-базе появились новые заказы, это ожидаемо (см. методичку).
 - Новые npm-зависимости: `react-hook-form`, `zod`, `@hookform/resolvers`, dev `@playwright/test`; браузер Chromium скачан Playwright. `frontend/tsconfig.node.json` включает `vitest.config.ts`, `playwright.config.ts`, `e2e`; `vitest.config.ts` исключает `e2e/**`; `.gitignore` игнорирует `test-results/`, `playwright-report/`.
+
+## Лабораторная №10 — React на прод-стенде, релиз 1.2.0
+
+База: `develop` lab9 `356b9e0` (перенесён в lab10 как baseline). Прод-стенд lab10 использует локальные `.env.prod`, `nginx/certs/` и volume `shop-prod_*` из лабораторной №7.
+
+### Разбиение кода
+
+- `src/router.tsx`: `LoginPage`, `RegisterPage`, `CheckoutPage`, `OrdersPage`, `OrderPage` загружаются через `lazy: () => page(import(...))`; `ManagerOrdersPage` остался ленивым; `CatalogPage`, `ProductPage`, `CartPage`, `RootLayout` — в основном файле. `ReviewForm` (самостоятельное задание lab9) дополнительно переведён на `React.lazy` + `Suspense` и показывается только после `meQuery`, иначе React Hook Form и Zod оставались бы в основном чанке.
+- `npm run build`: основной `assets/index-*.js` уменьшился с **519.36 kB** (gzip 160.56) до **380.73 kB** (gzip 119.48), −138.63 kB / −26.7%. React Hook Form + Zod вынесены в общий lazy-чанк `serverErrors-*.js` 127.93 kB (gzip 38.68), `ReviewForm-*.js` 2.41 kB, остальные страницы — 1.07–3.81 kB. Полные до/после и три наибольших модуля — в `frontend/BUILD_ANALYSIS.md`.
+- `vite.config.ts`: `rollup-plugin-visualizer` подключается **только** при `ANALYZE=1`, пишет `dist/stats.html` и `dist/stats.json`; обычная сборка отчётов не создаёт. По `stats.json` крупнейшие модули основного чанка — `react-dom-client.production.js` (529 350 rendered), `react-router/.../router.js` (106 281), `react-router/.../utils.js` (20 810); это ядро, его нельзя грузить лениво. Практические кандидаты — уже вынесенные формы/страницы.
+- В подвале `RootLayout`: `Версия {import.meta.env.VITE_APP_VERSION ?? 'dev'}`; в dev — `dev`, в собранном образе — переданный `ARG APP_VERSION` (`1.2.0-rc`, в релизе `1.2.0`).
+
+### Образ фронтенда и nginx
+
+- `frontend/Dockerfile`: `node:24-slim AS build` → `npm ci` → `ARG APP_VERSION=dev`/`ENV VITE_APP_VERSION` → `npm run build`; `nginx:1.29-alpine AS prod` → `COPY nginx/default.conf` и `COPY --from=build /app/dist`.
+- `frontend/Dockerfile.dockerignore` (отдельный от корневого): `*`, затем `!frontend/`, `!nginx/default.conf`; исключены `node_modules`, `dist`, Playwright-отчёты, `.env*`.
+- `nginx/default.conf`: 80→443 редирект; TLS 443; `location ~ ^/(api|admin|healthz)/` → `upstream django` с `Host`, `X-Forwarded-For`, `X-Forwarded-Proto`; `/static/`, `/media/` — с volume; `/assets/` — `add_header Cache-Control "public, max-age=31536000, immutable"` + `try_files $uri =404`; `location /` — `try_files $uri /index.html`, `Cache-Control: no-cache`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `X-Frame-Options: DENY`, CSP `default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none' always`. Заголовки заданы только для SPA, не для проксируемых ответов Django.
+- `docker-compose.prod.yml`: nginx теперь `image: shop-nginx:${APP_VERSION}` + `build` из `frontend/Dockerfile` с `args: APP_VERSION`, конфиг больше не монтируется (внутри образа); сертификаты по-прежнему read-only. Добавлен **healthcheck nginx**: `curl -fsSk https://localhost/healthz/ >/dev/null` (interval 10s, timeout 5s, retries 5, start_period 10s). Добавлен one-shot сервис **`smoke`** на том же образе: `curl -fsSk -H "Host: localhost" https://nginx/healthz/`, `depends_on: nginx: condition: service_healthy`; он завершился `Exited (0)`, значит сайт через nginx действительно отвечает до старта потребителей.
+- После сборки: `shop-nginx:1.2.0-rc` = 93.4 MB, `shop-web:1.2.0-rc` = 325 MB (размеры этого окружения).
+
+### Zod и CSP
+
+- `src/lib/zod.ts`: `z.config({ jitless: true })`; на него переведены `LoginPage.tsx`, `RegisterPage.tsx`, `checkoutSchema.ts` и также `ReviewForm.tsx` (иначе форма отзыва могла бы включить JIT в основном/раннем чанке). Настройка находится отдельно от `main.tsx`, чтобы Zod не попал в основной файл.
+- В реальном Chromium на стенде: `/` → подвал `Версия 1.2.0-rc`; пустой submit `/login` показывает Zod-ошибки «Введите имя пользователя»/«Введите пароль», `/register` — ошибки длины/e-mail; **console errors = 0**, CSP-сообщений нет. CSP не ослаблялась `unsafe-eval`.
+
+### Проверки стенда (1.2.0-rc)
+
+- `https://localhost/healthz/` → `{"status": "ok", "version": "1.0.1"}` до релиза (-healthz показывает версию backend из `config/__init__.py`; в подвале уже версия образа 1.2.0-rc).
+- `GET https://localhost/products/bk-001` → **200 text/html**, `Cache-Control: no-cache`, CSP, `X-Frame-Options: DENY`, `Referrer-Policy`, `X-Content-Type-Options`.
+- Имя основного файла из HTML — `/assets/index-iMyp6nK2.js`; ответ **200 application/javascript**, ровно один заголовок `Cache-Control: public, max-age=31536000, immutable`.
+- `GET /assets/nope.js` → **404** (а не `index.html`); `/api/catalog/products/?page=1` → JSON с `count:30` и абсолютными `next` на `https://localhost/...`; `/admin/` → **302** на вход; `/media/...` отдаётся nginx.
+- До релиза созданы/проверены demo-пользователи prod-БД: `buyer/buyer12345`, `manager/manager12345` (is_staff, группа «Менеджеры магазина»); товары и заказы из lab7 сохранены.
+- **3 E2E Playwright на https://localhost прошли**: гость→корзина→вход→checkout; manager→модалка (autofocus/Escape/fallback)→подтверждение→фильтр; buyer→«Нет доступа».
+
+### Самостоятельные задания и ревью
+
+1. **Визуализация сборки:** `rollup-plugin-visualizer` только при `ANALYZE=1`; `dist/stats.html`/`stats.json`; замеры до/после и три наибольших модуля основного файла — в `frontend/BUILD_ANALYSIS.md`; крупнейшие модули — ядро React/React Router (лениво грузить нельзя), формы уже вынесены.
+2. **Предзагрузка ленивых страниц:** `onMouseEnter` и `onFocus` на ссылке «Войти» в `RootLayout` вызывают `import('../auth/LoginPage')`; на ссылке «Оформить заказ» в `CartPage` — `import('../orders/CheckoutPage')`. Vite делает те же чанки, что и lazy-маршруты, поэтому переход после наведения использует уже загруженный модуль.
+3. **Healthcheck сайта:** healthcheck nginx и зависимый сервис `smoke` (см. выше); в `docker compose ps -a`: nginx — `healthy`, smoke — `Exited (0)`, а `web`/`db`/`mailpit` остаются здоровыми.
+4. **Локальные отчёты не коммитятся:** `dist/` и Playwright-артефакты в `.gitignore`; временный `.env.prod`, сертификаты и `backups/` не попали в Git.
+
+Часть 10: разбор конфигурации ассистента — 13 проблем в `frontend/PROD_CONFIG_REVIEW.md` (одноэтапный образ на Node с исходниками, `npm install`, абсолютный VITE_API_URL, `vite preview`, нет `.dockerignore`; nginx `try_files ...=404`, `expires max` на index, CSP `unsafe-eval`, `add_header` на server, `/api` без слеша/со слешем в `proxy_pass`, нет forwarded-заголовков, нет HTTPS/static/media/admin).
