@@ -1,15 +1,23 @@
 import { useQuery } from '@tanstack/react-query'
+import { lazy, Suspense } from 'react'
 import { reviewsQuery } from '../api/queries'
-import ReviewForm from './ReviewForm'
+import { meQuery } from '../auth/session'
+
+const ReviewForm = lazy(() => import('./ReviewForm'))
 
 const dateFormat = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'long' })
 
 export default function Reviews({ slug }: { slug: string }) {
   const { data, isPending, isError } = useQuery(reviewsQuery(slug))
+  const { data: me } = useQuery(meQuery())
 
   return (
     <>
-      <ReviewForm slug={slug} />
+      {me && (
+        <Suspense fallback={<p className="muted">Форма отзыва загружается…</p>}>
+          <ReviewForm slug={slug} />
+        </Suspense>
+      )}
       {isPending ? (
         <p className="muted">Отзывы загружаются…</p>
       ) : isError ? (
